@@ -1,0 +1,69 @@
+# Model Documentation — LittlePack
+
+## 1. Ringkasan Dokumen
+* **Nama Sistem / Produk:** LittlePack (Aplikasi Rekomendasi Tas Sekolah Ergonomis)
+* **Versi Dokumen:** v1.0
+* **Tanggal Pembaruan:** 30 Desember 2026
+* **Jenis Model:** *Hybrid Rule-Based Filtering* + MOORA (*Multi-Objective Optimization on the Basis of Ratio Analysis*)
+* **Konteks Validasi:** Studi validasi pada siswa/sekolah di MI Nurussalam (Mantingan, Ngawi) dengan katalog awal 32 spesifikasi tas (sumber scraping Playwright)
+* **Penanggung Jawab:** Tim Pengembang LittlePack
+
+## 2. Tujuan & Ruang Lingkup
+Dokumen ini menjelaskan logika penyaringan, perhitungan skor, asumsi, validasi, dan keterbatasan model rekomendasi tas ergonomis pada **LittlePack**. Model dirancang untuk membantu penyaringan awal dan pemeringkatan alternatif tas berdasarkan kesesuaian aturan ergonomis serta preferensi multi-kriteria pengguna.
+
+* **Di luar cakupan:** Diagnosis medis, terapi ortopedi, atau penilaian klinis kelainan tulang belakang.
+
+## 3. Arsitektur Alur Keputusan (Pipeline)
+1. **Input Pengguna:** Profil fisik/kebutuhan (misalnya berat badan, tinggi/ukuran tubuh, beban bawaan, kebutuhan kompartemen) dan preferensi anggaran/gaya.
+2. **Rule-Based Filtering (Penyaringan Keras / Hard Constraints):** Mengeliminasi atau menandai kandidat tas yang melanggar batas kelayakan dasar (misalnya kapasitas tidak mencukupi, batas harga maksimal, atau ketidakcocokan tipe).
+3. **Normalisasi & Pembobotan (MOORA):** Menghitung nilai relatif kandidat yang lolos pada kriteria manfaat (*benefit*) dan biaya (*cost*).
+4. **Pemeringkatan & Output:** Mengurutkan rekomendasi dari skor tertinggi ke terendah beserta alasan ringkas (*explainability* aturan/skor).
+
+## 4. Spesifikasi Input & Fitur
+| Nama Field / Fitur | Tipe Data | Satuan / Format | Peran di Model | Penanganan Missing / Invalid |
+| :--- | :--- | :--- | :--- | :--- |
+| `user_weight_kg` | Float | kg | *Rule-based* / batas beban | Tolak input $\le 0$; minta isi ulang |
+| `expected_load_kg` | Float | kg | *Rule-based* / rasio beban | Default estimasi bawaan jika opsional |
+| `budget_idr` | Integer/Float | IDR | *Filter* / kriteria *cost* | Jika kosong, nonaktifkan batas keras harga |
+| `bag_capacity_l` | Float | Liter | *Rule-based* / *benefit* | Tandai *incomplete spec*, eksklusi dari top rank |
+| `bag_weight_kg` | Float | kg | Kriteria *cost* (MOORA) | Imputasi median kategori (tandai di *log*) |
+| `bag_price_idr` | Float | IDR | Kriteria *cost* (MOORA) | Wajib ada untuk pemeringkatan harga |
+| `ergonomic_features` | Categorical/Score | Skala/Flag | Kriteria *benefit* (MOORA) | Default `0` jika belum terverifikasi |
+
+## 5. Formulasi Matematis (MOORA)
+Untuk $m$ alternatif tas yang lolos *filtering* dan $n$ kriteria:
+
+1. **Matriks Keputusan:** $X = [x_{ij}]$, dengan $i = 1,\dots,m$ dan $j = 1,\dots,n$.
+2. **Normalisasi Rasio:**
+   $$x^*_{ij} = \frac{x_{ij}}{\sqrt{\sum_{i=1}^{m} x_{ij}^2}}$$
+3. **Nilai Optimasi (dengan bobot $w_j$, $\sum w_j = 1$):**
+   $$y_i = \sum_{j \in B} w_j x^*_{ij} - \sum_{j \in C} w_j x^*_{ij}$$
+   * $B$: himpunan kriteria *benefit* (semakin besar semakin baik).
+   * $C$: himpunan kriteria *cost* (semakin kecil semakin baik).
+4. **Peringkat:** Urutkan $y_i$ secara menurun.
+
+> Catatan implementasi: Jika bobot kriteria disesuaikan oleh pengguna atau pengelola, pastikan normalisasi bobot $w'_j = w_j / \sum w_k$ tercatat pada metadata hasil.
+
+## 6. Konfigurasi Aturan & Bobot (Placeholder)
+* **Aturan *Hard Filter*:** `[ISI ATURAN AKTUAL, mis. max_load_ratio, min_fit_score]`
+* **Bobot Default MOORA:** `[ISI BOBOT AKTUAL & SUMBER PENENTUAN, mis. AHP/pakar/kuisioner]`
+* **Sumber Data Katalog:** `[ISI LINK/VERSI DATASET & TANGGAL SCRAPE]`
+
+## 7. Evaluasi, Validasi & Pengujian
+* **Skenario Uji:**
+  * *Unit test* fungsi normalisasi dan perhitungan $y_i$ (termasuk kasus pembagi nol / semua nilai identik).
+  * *Boundary test* untuk ambang batas *rule-based*.
+  * *End-to-end check* kesesuaian data katalog dengan tampilan aplikasi.
+* **Metrik yang Dicatat:** `[ISI METRIK VALIDASI, mis. % kesesuaian pakar, NDCG/Top-K overlap, latensi komputasi]`
+* **Hasil Validasi Lapangan (MI Nurussalam):** `[RINGKAS TEMUAN, JUMLAH RESPONDEN, TANGGAL UJI]`
+
+## 8. Keterbatasan, Risiko & Bias
+* **Kelengkapan Atribut Scraping:** Spesifikasi produk dari sumber eksternal bisa tidak seragam atau berubah sewaktu-waktu.
+* **Sensitivitas Bobot:** Perubahan kecil pada bobot $w_j$ dapat mengubah urutan peringkat tas yang skornya berdekatan.
+* **Cold-Start / Kandidat Kosong:** Jika *rule-based filter* terlalu ketat, hasil bisa kosong; sediakan *fallback* (misalnya relaksasi batas non-kritis dengan peringatan).
+* **Bias Harga/Merek:** Jika katalog didominasi satu rentang harga atau merek tertentu, rekomendasi akan ikut terpengaruh.
+
+## 9. Pemeliharaan & Riwayat Perubahan
+| Versi | Tanggal | Perubahan | Penulis |
+| :--- | :--- | :--- | :--- |
+| v1.0 | 2026-12-30 | Draf awal dokumentasi model *hybrid rule-based* + MOORA | - |
